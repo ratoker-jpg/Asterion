@@ -53,6 +53,11 @@ import industryAchievementIcon from './assets/ui/header-icons/zone-industry.webp
 import planetAchievementIcon from './assets/ui/header-icons/planet.webp';
 import energyAchievementIcon from './assets/ui/header-icons/energy.webp';
 import colonizeAchievementIcon from './assets/ui/mission-icons/colonize.webp';
+import militaryAchievementIcon from './assets/ui/header-icons/zone-military.webp';
+import espionageAchievementIcon from './assets/ui/mission-icons/espionage.webp';
+import expeditionAchievementIcon from './assets/ui/mission-icons/expedition.webp';
+import sunAchievementIcon from './assets/ui/mission-icons/sun-support.webp';
+import ratingAchievementIcon from './assets/ui/header-icons/rating.webp';
 
 const numberFormat = new Intl.NumberFormat('ru-RU');
 
@@ -68,6 +73,27 @@ const ACHIEVEMENT_RARITY: Readonly<Record<AchievementProgressRow['tier'], { key:
   g: { key: 'gold', label: 'Золото' },
 };
 
+// Art slots. Drop files with these names and they replace the stand-in icons, no code change:
+//   src/assets/ui/achievements/section/<section id>.webp   128x128, transparent: growth, war, intel, space, ally, sun, round, chronicle
+//   src/assets/ui/achievements/legend/<achievement id>.webp  256x256, transparent round medallion of a legendary award
+const globbed = (modules: Record<string, string>): Record<string, string> => Object.fromEntries(
+  Object.entries(modules).map(([path, url]) => [path.slice(path.lastIndexOf('/') + 1).replace(/\.webp$/, ''), url]),
+);
+const SECTION_ICON_ART = globbed(import.meta.glob('./assets/ui/achievements/section/*.webp', { eager: true, query: '?url', import: 'default' }) as Record<string, string>);
+const LEGEND_MEDALLION_ART = globbed(import.meta.glob('./assets/ui/achievements/legend/*.webp', { eager: true, query: '?url', import: 'default' }) as Record<string, string>);
+
+/** Stand-ins until the section icons are drawn. */
+const SECTION_ICON_FALLBACK: Readonly<Record<string, string>> = {
+  growth: industryAchievementIcon,
+  war: militaryAchievementIcon,
+  intel: espionageAchievementIcon,
+  space: expeditionAchievementIcon,
+  ally: REPORT_ICONS.alliances,
+  sun: sunAchievementIcon,
+  round: ratingAchievementIcon,
+  chronicle: REPORT_ICONS.achievements,
+};
+
 const ACHIEVEMENT_ICONS: Readonly<Record<string, string>> = {
   builder: industryAchievementIcon,
   architect: industryAchievementIcon,
@@ -76,14 +102,19 @@ const ACHIEVEMENT_ICONS: Readonly<Record<string, string>> = {
   'power-grid': energyAchievementIcon,
 };
 
-function earnedAchievementLabel(record: EarnedAchievementRecord | undefined): string | undefined {
-  if (!record) return undefined;
-  if (record.roundId) return `Раунд ${record.roundId}`;
-  if (!Number.isFinite(record.at)) return undefined;
+function achievementIconFor(id: string, section: string): string {
+  return LEGEND_MEDALLION_ART[id] ?? ACHIEVEMENT_ICONS[id] ?? SECTION_ICON_ART[section] ?? SECTION_ICON_FALLBACK[section] ?? REPORT_ICONS.achievements;
+}
+
+/** The whole catalogue of the concept; only part of it has rules yet. */
+const ACHIEVEMENT_CATALOGUE_SIZE = 71;
+
+function earnedAchievementDate(record: EarnedAchievementRecord | undefined): string | undefined {
+  if (!record || !Number.isFinite(record.at)) return undefined;
   return new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'long', year: 'numeric' }).format(new Date(record.at));
 }
 
-function toAchievementViewProps(data: AchievementScreenData, earned: readonly EarnedAchievementRecord[]): AchievementsViewProps {
+function toAchievementViewProps(data: AchievementScreenData, earned: readonly EarnedAchievementRecord[], balance: number): AchievementsViewProps {
   const earnedById = new Map(earned.map((record) => [record.id, record]));
   const achievements: AchievementViewItem[] = data.entries.map((entry) => {
     const category = ACHIEVEMENT_CATEGORIES.find(({ id }) => id === entry.cat);
@@ -104,13 +135,17 @@ function toAchievementViewProps(data: AchievementScreenData, earned: readonly Ea
       },
       points: entry.points,
       rarity: ACHIEVEMENT_RARITY[entry.tier],
-      iconSrc: ACHIEVEMENT_ICONS[entry.id] ?? REPORT_ICONS.achievements,
-      earnedLabel: earnedAchievementLabel(record),
+      iconSrc: achievementIconFor(entry.id, entry.cat),
+      earnedRound: record?.roundId ? `Раунд ${record.roundId}` : undefined,
+      earnedDate: earnedAchievementDate(record),
+      justEarned: Boolean(record) && Date.now() - record!.at < 30_000,
     };
   });
   return {
     summary: {
       points: data.earnedPoints,
+      balance,
+      totalCount: ACHIEVEMENT_CATALOGUE_SIZE,
       rank: {
         name: data.rank.current.name,
         thresholdStart: data.rank.current.at,
@@ -348,7 +383,7 @@ function PlayerProfile({ profile, score, achievementPoints, achievementPointsByO
   );
 }
 
-export function ReportsView({ ownFleetAttack, nearestFleet, onAttackPlanet, retentionCutoff, battleReports, planetNames, savedBattleReportIds, operations, command, espionage, pirateReconReports, pirateFlights, exploration, initialSelectedReportId, profile, score, achievementPoints = 0, achievementPointsByOwner, rating, mode, state, onStateChange, onToggleBattleSaved, onOpenFleets, onOpenCommand, onSimulateBattle, onRecallSpy, onOpenUniverseTarget, onOpenPirateUniverse, canRepeatFlight, onRepeatFlight, onCollectDebris, onAttackSpyTarget, profileFacts, npcStrategy, worldNow, onAnswerLetter, achievementScreenData, achievementEarnedRecords = [], achievementError }: {
+export function ReportsView({ ownFleetAttack, nearestFleet, onAttackPlanet, retentionCutoff, battleReports, planetNames, savedBattleReportIds, operations, command, espionage, pirateReconReports, pirateFlights, exploration, initialSelectedReportId, profile, score, achievementPoints = 0, achievementPointsByOwner, rating, mode, state, onStateChange, onToggleBattleSaved, onOpenFleets, onOpenCommand, onSimulateBattle, onRecallSpy, onOpenUniverseTarget, onOpenPirateUniverse, canRepeatFlight, onRepeatFlight, onCollectDebris, onAttackSpyTarget, profileFacts, npcStrategy, worldNow, onAnswerLetter, achievementScreenData, achievementEarnedRecords = [], achievementBalance = 0, achievementError }: {
   /** Letters older than this world time are gone (24-hour rule); absent in Test Mode. */
   retentionCutoff?: number;
   battleReports: readonly BattleReport[];
@@ -394,6 +429,8 @@ export function ReportsView({ ownFleetAttack, nearestFleet, onAttackPlanet, rete
   /** Development milestones derived from the active save and local profile chronicle. */
   achievementScreenData?: AchievementScreenData | null;
   achievementEarnedRecords?: readonly EarnedAchievementRecord[];
+  /** Earned minus spent, from the chronicle. */
+  achievementBalance?: number;
   achievementError?: string | null;
   /** Attack of all the player's ships: the risk plaque of a spy report. */
   ownFleetAttack?: number;
@@ -430,9 +467,13 @@ export function ReportsView({ ownFleetAttack, nearestFleet, onAttackPlanet, rete
   const unreadCounts = useMemo(() => getReportUnreadCounts(items, state), [items, state]);
   const activeFolderMeta = MESSAGE_FOLDERS.find((folder) => folder.id === activeFolder) ?? MESSAGE_FOLDERS[0];
   const activeCategory = activeFolderMeta.category;
+  // Test mode only: the QA run feeds worst-case data (long names, 100 000 points, max rank) through this global.
+  const achievementQaProps = mode === 'test'
+    ? (globalThis as { __ASTERION_ACHIEVEMENTS_QA__?: AchievementsViewProps }).__ASTERION_ACHIEVEMENTS_QA__ ?? null
+    : null;
   const achievementViewProps = useMemo(() => achievementScreenData
-    ? toAchievementViewProps(achievementScreenData, achievementEarnedRecords)
-    : null, [achievementEarnedRecords, achievementScreenData]);
+    ? toAchievementViewProps(achievementScreenData, achievementEarnedRecords, achievementBalance)
+    : null, [achievementBalance, achievementEarnedRecords, achievementScreenData]);
   const folderItems = useMemo(() => activeCategory ? getVisibleReportItems(items, state).filter((item) => item.category === activeCategory) : [], [activeCategory, items, state]);
   const isRead = useMemo(() => reportReadCheck(state), [state]);
   const visibleItems = useMemo(() => activeCategory ? filterReportItems(items, state, { category: activeCategory, filter, search, keepId: selectedId || undefined }, savedBattleReportIds) : [], [activeCategory, items, state, filter, search, selectedId, savedBattleReportIds]);
@@ -652,9 +693,13 @@ export function ReportsView({ ownFleetAttack, nearestFleet, onAttackPlanet, rete
       </aside>
 
       {activeFolder === 'profile' ? <PlayerProfile profile={profile} score={score} achievementPoints={achievementPoints} achievementPointsByOwner={achievementPointsByOwner} command={command} mode={mode} recentItems={recentProfileItems} facts={profileFacts ?? {}} onOpenCommand={onOpenCommand} onOpenItem={openFromProfile} /> : activeFolder === 'achievements' ? <section className="reports-folder-workspace reports-folder-workspace--empty" data-qa-folder-view="achievements" aria-label="Достижения">
-        {achievementViewProps
-          ? <AchievementsView {...achievementViewProps} />
-          : <p className="reports-list-empty-status" role={achievementError ? 'alert' : 'status'} data-qa-achievement-store-error>{achievementError ?? 'Летопись достижений загружается…'}</p>}
+        {achievementQaProps
+          ? <AchievementsView {...achievementQaProps} />
+          : achievementViewProps
+            ? <AchievementsView {...achievementViewProps} unavailableMessage={achievementError ?? null} />
+            : achievementError
+              ? <AchievementsView summary={{ points: 0, balance: 0, totalCount: ACHIEVEMENT_CATALOGUE_SIZE, rank: { name: '', thresholdStart: 0, next: null } }} achievements={[]} unavailableMessage={achievementError} />
+              : <p className="reports-list-empty-status" role="status" data-qa-achievement-store-loading>Летопись достижений загружается…</p>}
       </section> : <section className={`reports-folder-workspace ${hasMail ? '' : 'reports-folder-workspace--empty'}`} data-qa-folder-view={activeFolder}>
         {hasMail ? <section className="reports-feed" data-qa-message-folder-view={activeFolder}>
           <header className="reports-feed-head">
