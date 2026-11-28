@@ -282,7 +282,7 @@ async function layout(win) {
     const view = document.querySelector('[data-qa-achievements-view]')?.getBoundingClientRect();
     const detail = document.querySelector('[data-qa-achievement-detail]')?.getBoundingClientRect();
     return {
-      fits: Boolean(view) && view.left >= -1 && view.top >= -1 && view.right <= innerWidth + 1 && view.bottom <= innerHeight + 1 && (!detail || (detail.width > 0 && detail.height > 0 && detail.bottom <= innerHeight + 1)),
+      fits: Boolean(view && detail) && view.left >= -1 && view.top >= -1 && view.right <= innerWidth + 1 && view.bottom <= innerHeight + 1 && detail.width > 0 && detail.height > 0 && detail.bottom <= innerHeight + 1,
       horizontalOverflow: document.documentElement.scrollWidth > document.documentElement.clientWidth + 2,
     };
   })()`);

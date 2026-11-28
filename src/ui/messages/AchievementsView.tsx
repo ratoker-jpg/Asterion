@@ -146,6 +146,13 @@ export function AchievementsView({ summary, achievements, unavailableMessage }: 
             <span>{unavailableMessage}</span>
           </div>
         </section>
+        <aside className="achievement-detail" aria-label="Подробности достижения" data-qa-achievement-detail data-qa-achievement-selected="">
+          <div className="achievement-detail__empty">
+            <img src={REPORT_ICONS.achievements} alt="" aria-hidden="true" draggable={false} />
+            <strong>Подробности недоступны</strong>
+            <span>Они появятся, когда летопись снова откроется.</span>
+          </div>
+        </aside>
       </div>
     );
   }
