@@ -277,6 +277,16 @@ async function capture(win, directory, name) {
   return true;
 }
 
+async function detailFooterFits(win) {
+  return win.webContents.executeJavaScript(`(() => {
+    const panel = document.querySelector('[data-qa-achievement-detail]')?.getBoundingClientRect();
+    const nodes = [...document.querySelectorAll('.achievement-detail__actions button, .achievement-detail__hint')];
+    if (!panel || nodes.length === 0) return { ok: true, count: 0 };
+    const bad = nodes.map((n) => n.getBoundingClientRect()).filter((r) => r.left < panel.left - 1 || r.right > panel.right + 1 || r.bottom > panel.bottom + 1);
+    return { ok: bad.length === 0, count: nodes.length, bad: bad.length };
+  })()`);
+}
+
 async function layout(win) {
   return win.webContents.executeJavaScript(`(() => {
     const view = document.querySelector('[data-qa-achievements-view]')?.getBoundingClientRect();
@@ -375,7 +385,7 @@ async function runWorstCase(width, height) {
     win.webContents.debugger.attach('1.3');
     await win.webContents.debugger.sendCommand('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false, screenWidth: width, screenHeight: height });
     await openAchievements(win);
-    const shoot = async (name) => { const before = await layout(win); assert(before.fits && !before.horizontalOverflow, `${label} ${name}: screen does not fit`, before); if (await capture(win, directory, name)) shots.push(`${name}.png`); };
+    const shoot = async (name) => { const footer = await detailFooterFits(win); assert(footer.ok, `${label} ${name}: detail footer buttons or captions leave the panel`, footer); const before = await layout(win); assert(before.fits && !before.horizontalOverflow, `${label} ${name}: screen does not fit`, before); if (await capture(win, directory, name)) shots.push(`${name}.png`); };
 
     await showQaProps(win, worstProps());
     await shoot('worst-long-names-max-rank-100000');
@@ -449,6 +459,8 @@ async function runViewport(width, height) {
     await waitFor(win, `document.querySelector('[data-qa-achievement-detail][data-qa-achievement-selected="builder"]')`);
     const detailProgress14 = await win.webContents.executeJavaScript(`document.querySelector('[data-qa-achievement-detail-progress]')?.getAttribute('aria-valuetext') || ''`);
     assert(hasProgress(detailProgress14, 14, 15), 'Builder detail progress is missing', detailProgress14);
+    const footer14 = await detailFooterFits(win);
+    assert(footer14.ok && footer14.count === 4, 'Detail footer buttons/captions do not fit the panel', footer14);
     const layout14 = await layout(win);
     assert(layout14.fits && !layout14.horizontalOverflow, 'Achievements screen does not fit the viewport', layout14);
     const hierarchy14 = await typeHierarchy(win, 'builder');

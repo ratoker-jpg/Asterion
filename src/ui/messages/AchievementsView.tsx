@@ -461,14 +461,18 @@ export function AchievementsView({ summary, achievements, unavailableMessage }: 
               </dl>
             </div>
             <footer className="achievement-detail__actions">
-              <button type="button" className="achievement-action" disabled aria-describedby="achievement-profile-hint" data-qa-achievement-show-profile>
-                Показать в профиле
-              </button>
-              <button type="button" className="achievement-action achievement-action--primary" disabled aria-describedby="achievement-title-hint" data-qa-achievement-make-title>
-                Сделать титулом
-              </button>
-              <span className="achievement-detail__hint" id="achievement-profile-hint">профиль — скоро</span>
-              <span className="achievement-detail__hint" id="achievement-title-hint">титулы — скоро</span>
+              <div className="achievement-detail__action">
+                <button type="button" className="achievement-action" disabled aria-describedby="achievement-profile-hint" data-qa-achievement-show-profile>
+                  Показать в профиле
+                </button>
+                <span className="achievement-detail__hint" id="achievement-profile-hint">профиль — скоро</span>
+              </div>
+              <div className="achievement-detail__action">
+                <button type="button" className="achievement-action achievement-action--primary" disabled aria-describedby="achievement-title-hint" data-qa-achievement-make-title>
+                  Сделать титулом
+                </button>
+                <span className="achievement-detail__hint" id="achievement-title-hint">титулы — скоро</span>
+              </div>
             </footer>
           </>
         ) : (

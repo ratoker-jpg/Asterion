@@ -817,8 +817,8 @@
 
 .achievement-screen .achievement-detail__actions {
   display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 4px 10px;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 10px;
   flex: none;
   padding: 14px 18px 16px;
   border-top: 1px solid var(--achievement-line);
@@ -855,15 +855,72 @@
 
 @media (max-width: 1500px) {
   .achievement-screen .achievement-summary {
-    grid-template-columns: auto minmax(0, 1fr);
-    grid-template-areas: 'profile actions' 'main main';
+    gap: 8px 14px;
+    padding: 14px 18px 12px;
+  }
+
+  .achievement-screen .achievement-summary__profile {
+    gap: 12px;
+  }
+
+  .achievement-screen .achievement-summary__medal {
+    width: 72px;
+    height: 72px;
+    border-width: 4px;
+  }
+
+  .achievement-screen .achievement-summary__copy {
+    min-width: 0;
+  }
+
+  .achievement-screen .achievement-summary__points {
+    font-size: calc(34px * var(--text-scale-page-title, 1)) !important;
+  }
+
+  .achievement-screen .achievement-summary__eyebrow {
+    font-size: calc(11px * var(--text-scale-section-title, 1)) !important;
+    letter-spacing: 1.2px;
   }
 
   .achievement-screen .achievement-summary__actions {
-    width: 236px;
+    width: 140px;
+  }
+
+  .achievement-screen .achievement-action {
+    padding: 6px 8px;
+    font-size: calc(12px * var(--text-scale-control, 1)) !important;
   }
 
   .achievement-screen .achievement-summary__balance {
-    white-space: nowrap;
+    white-space: normal;
   }
+
+  .achievement-screen .achievement-goal {
+    padding: 6px 8px;
+  }
+
+  .achievement-screen .achievement-goal .achievement-medal {
+    display: none;
+  }
+
+  .achievement-screen .achievement-rank__heading {
+    font-size: calc(12px * var(--text-scale-body, 1)) !important;
+  }
+
+  .achievement-screen .achievement-rank__heading > span {
+    font-size: inherit !important;
+  }
+}
+
+.achievement-screen .achievement-detail__action {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.achievement-screen .achievement-detail__action .achievement-action {
+  width: 100%;
+  min-width: 0;
+  white-space: normal;
 }
