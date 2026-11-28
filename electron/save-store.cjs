@@ -2,11 +2,11 @@
 // outgrows localStorage, so the renderer keeps a pointer there and the text
 // here, one file per key and write id, in <userData>/saves. Synchronous IPC
 // keeps the game's Storage interface synchronous.
-const { app, ipcMain } = require('electron');
+const { app, ipcMain, dialog, BrowserWindow } = require('electron');
 const fs = require('fs');
 const path = require('path');
 const { readPersonaFile, writePersonaFile } = require('./persona-file.cjs');
-const { readAchievementFile, writeAchievementFile } = require('./achievement-file.cjs');
+const { readAchievementFile, writeAchievementFile, purchaseInAchievementFile, parseChronicle } = require('./achievement-file.cjs');
 const { createLatestWinsQueue } = require('./write-queue.cjs');
 
 const KEY = /^asterion\.[A-Za-z0-9._-]{1,120}$/;
@@ -194,6 +194,49 @@ function registerSaveStore() {
       if (typeof text !== 'string') throw new Error('Invalid achievement chronicle.');
       writeAchievementFile(app.getPath('userData'), text);
       event.returnValue = { ok: true };
+    } catch (error) {
+      event.returnValue = { ok: false, error: String(error && error.message || error) };
+    }
+  });
+  // One purchase inside one locked file write (no double spend across windows).
+  ipcMain.on('asterion:achievements:purchase', (event, request, earnedTotal) => {
+    try {
+      event.returnValue = purchaseInAchievementFile(app.getPath('userData'), request, earnedTotal);
+    } catch (error) {
+      event.returnValue = { ok: false, reason: 'error', error: String(error && error.message || error) };
+    }
+  });
+  // Backup copy of the chronicle as a plain JSON file the player keeps.
+  ipcMain.on('asterion:achievements:export', (event) => {
+    try {
+      const { text } = readAchievementFile(app.getPath('userData'));
+      const parsed = text === null ? null : parseChronicle(text);
+      if (!parsed || !parsed.ok) throw new Error('Нечего экспортировать: летопись пуста или повреждена.');
+      const owner = BrowserWindow.getFocusedWindow() || undefined;
+      const picked = dialog.showSaveDialogSync(owner, {
+        title: 'Сохранить летопись достижений',
+        defaultPath: path.join(app.getPath('documents'), 'asterion-achievements.json'),
+        filters: [{ name: 'JSON', extensions: ['json'] }],
+      });
+      if (!picked) { event.returnValue = { ok: true, cancelled: true }; return; }
+      fs.writeFileSync(picked, JSON.stringify({ kind: 'asterion-achievement-chronicle', ...parsed.chronicle }, null, 2), 'utf8');
+      event.returnValue = { ok: true };
+    } catch (error) {
+      event.returnValue = { ok: false, error: String(error && error.message || error) };
+    }
+  });
+  // The renderer merges the picked file into its chronicle and writes it back.
+  ipcMain.on('asterion:achievements:import', (event) => {
+    try {
+      const owner = BrowserWindow.getFocusedWindow() || undefined;
+      const picked = dialog.showOpenDialogSync(owner, {
+        title: 'Загрузить летопись достижений',
+        properties: ['openFile'],
+        filters: [{ name: 'JSON', extensions: ['json'] }],
+      });
+      if (!picked || picked.length === 0) { event.returnValue = { ok: true, cancelled: true }; return; }
+      if (fs.statSync(picked[0]).size > 5 * 1024 * 1024) throw new Error('Файл слишком большой для летописи.');
+      event.returnValue = { ok: true, text: fs.readFileSync(picked[0], 'utf8') };
     } catch (error) {
       event.returnValue = { ok: false, error: String(error && error.message || error) };
     }
