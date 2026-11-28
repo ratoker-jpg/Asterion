@@ -153,3 +153,12 @@ test('identity fields survive a save round trip and bad values fall back to defa
   assert.deepEqual(migrateIdentityProfile(null), {});
   assert.equal(migrateIdentityProfile({ showcase: ['1', '2', '3', '4', '5', '6', '7', '2'] }).showcase!.length, 6);
 });
+
+test('bot carry-over merges per owner as a union and rejects malformed data', () => {
+  const a = chronicle({ npcCarry: { bot1: ['builder'], bot2: ['scholar'] } });
+  const b = chronicle({ npcCarry: { bot1: ['builder', 'bridge'] } });
+  const merged = mergeAchievementChronicles(a, b);
+  assert.deepEqual(merged.npcCarry, { bot1: ['builder', 'bridge'], bot2: ['scholar'] });
+  assert.equal('npcCarry' in mergeAchievementChronicles(chronicle({}), chronicle({})), false);
+  assert.deepEqual(parseAchievementChronicle(JSON.stringify({ ...chronicle({}), npcCarry: { bot1: [1] } })), { ok: false, reason: 'invalid' });
+});

@@ -10,6 +10,8 @@ import type { EarnedAchievementRecord } from './development.ts';
  *    (`roundAchievements`, `achievementCounters`). The server writes only these
  *    two; the game carries them into the chronicle on load.
  * Every field is optional: no field means the default.
+ * Nothing here assumes the owner is the player: an NPC profile can carry the same
+ * look fields, and the chronicle's `npcCarry` holds bot achievements between rounds.
  */
 export type PersonalCrestChoice = Readonly<{ frame: string; mark: string; color: string }>;
 

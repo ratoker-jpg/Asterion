@@ -29,6 +29,8 @@ export type AchievementChronicle = Readonly<{
   purchases: readonly AchievementPurchaseRecord[];
   counters: Readonly<Record<string, number>>;
   rounds: readonly AchievementRoundRecord[];
+  /** Bot owner id to achievement ids carried between campaigns of a series (optional; logic comes later). */
+  npcCarry?: Readonly<Record<string, readonly string[]>>;
   [key: string]: unknown;
 }>;
 
@@ -77,6 +79,11 @@ function isRoundRecord(value: unknown): value is AchievementRoundRecord {
     && (value.won === undefined || typeof value.won === 'boolean');
 }
 
+function isCarryRecord(value: unknown): boolean {
+  return value === undefined || (isObjectRecord(value)
+    && Object.values(value).every((ids) => Array.isArray(ids) && ids.every((id) => typeof id === 'string' && id.length > 0)));
+}
+
 function isCounterRecord(value: unknown): value is Record<string, number> {
   return isObjectRecord(value)
     && Object.values(value).every((count) => Number.isSafeInteger(count) && Number(count) >= 0);
@@ -98,7 +105,8 @@ export function parseAchievementChronicle(text: string): AchievementChroniclePar
     || !parsed.purchases.every(isPurchaseShape)
     || !isCounterRecord(parsed.counters)
     || !Array.isArray(parsed.rounds)
-    || !parsed.rounds.every(isRoundRecord)) return { ok: false, reason: 'invalid' };
+    || !parsed.rounds.every(isRoundRecord)
+    || !isCarryRecord(parsed.npcCarry)) return { ok: false, reason: 'invalid' };
   const purchases = (parsed.purchases as Array<Record<string, unknown> & Pick<AchievementPurchaseRecord, 'lookId' | 'at'>>)
     .map((entry): AchievementPurchaseRecord => ({
       ...entry,
@@ -129,9 +137,14 @@ export function mergeAchievementChronicles(
   for (const [key, count] of Object.entries(incoming.counters)) counters[key] = Math.max(counters[key] ?? 0, count);
   const rounds = new Map(current.rounds.map((record) => [roundKey(record), record]));
   for (const record of incoming.rounds) if (!rounds.has(roundKey(record))) rounds.set(roundKey(record), record);
+  const carry: Record<string, string[]> = {};
+  for (const side of [current.npcCarry, incoming.npcCarry]) {
+    for (const [owner, ids] of Object.entries(side ?? {})) carry[owner] = [...new Set([...(carry[owner] ?? []), ...ids])];
+  }
   return {
     ...incoming,
     ...current,
+    ...(Object.keys(carry).length > 0 ? { npcCarry: carry } : {}),
     version: 1,
     earned: [...earned.values()],
     purchases: [...purchases.values()],

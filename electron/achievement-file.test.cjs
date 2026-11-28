@@ -79,3 +79,11 @@ test('files written before purchase ids existed get a stable id and malformed ro
   assert.equal(parsed.chronicle.purchases[0].id, 'old@7');
   assert.equal(parseChronicle(chronicle({ rounds: [{ nope: 1 }] })).ok, false);
 });
+
+test('bot carry-over is merged per owner at the file boundary', () => {
+  const dir = tempDir();
+  writeAchievementFile(dir, chronicle({ npcCarry: { bot1: ['builder'] } }));
+  writeAchievementFile(dir, chronicle({ npcCarry: { bot1: ['bridge'], bot2: ['scholar'] } }));
+  assert.deepEqual(stored(dir).npcCarry, { bot1: ['builder', 'bridge'], bot2: ['scholar'] });
+  assert.equal(parseChronicle(chronicle({ npcCarry: { bot1: [3] } })).ok, false);
+});

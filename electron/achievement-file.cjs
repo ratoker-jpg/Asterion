@@ -49,7 +49,7 @@ function parseChronicle(text) {
   const counters = isRecord(value.counters)
     && Object.values(value.counters).every((count) => Number.isSafeInteger(count) && count >= 0);
   if (value.version !== 1 || !earned || !purchases || !counters
-    || !Array.isArray(value.rounds) || !value.rounds.every(isRound)) {
+    || !Array.isArray(value.rounds) || !value.rounds.every(isRound) || !isCarry(value.npcCarry)) {
     return { ok: false, reason: 'invalid' };
   }
   // Files written before purchase ids existed get a stable id (same rule as the renderer).
@@ -73,15 +73,25 @@ function mergeChronicles(base, other) {
   const roundKey = (round) => `${round.campaignId}|${round.roundId}`;
   const rounds = new Map(base.rounds.map((record) => [roundKey(record), record]));
   for (const record of other.rounds) if (!rounds.has(roundKey(record))) rounds.set(roundKey(record), record);
+  const carry = {};
+  for (const side of [base.npcCarry, other.npcCarry]) {
+    for (const [owner, ids] of Object.entries(side || {})) carry[owner] = [...new Set([...(carry[owner] || []), ...ids])];
+  }
   return {
     ...other,
     ...base,
+    ...(Object.keys(carry).length > 0 ? { npcCarry: carry } : {}),
     version: 1,
     earned: [...earned.values()],
     purchases: [...purchases.values()],
     counters,
     rounds: [...rounds.values()],
   };
+}
+
+function isCarry(value) {
+  return value === undefined || (isRecord(value)
+    && Object.values(value).every((ids) => Array.isArray(ids) && ids.every((id) => typeof id === 'string' && id.length > 0)));
 }
 
 function writeAtomic(file, text) {
