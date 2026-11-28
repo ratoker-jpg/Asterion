@@ -72,6 +72,12 @@ contextBridge.exposeInMainWorld('asterionDesktop', {
       const result = ipcRenderer.sendSync('asterion:achievements:write', text);
       if (!result || !result.ok) throw new Error(result && result.error || 'Achievement chronicle write failed.');
     },
+    purchase: (request, earnedTotal) => {
+      const result = ipcRenderer.sendSync('asterion:achievements:purchase', request, earnedTotal);
+      return result || { ok: false, reason: 'error', error: 'Achievement purchase failed.' };
+    },
+    exportFile: () => ipcRenderer.sendSync('asterion:achievements:export'),
+    importFile: () => ipcRenderer.sendSync('asterion:achievements:import'),
   },
   // Game updates (electron/updater.cjs). `install` only after the saves are flushed.
   updates: {

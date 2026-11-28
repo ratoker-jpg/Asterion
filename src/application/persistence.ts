@@ -158,6 +158,7 @@ import { migrateNpcSelfChosenIdentity } from './npc-identity.ts';
 import { assignNpcDisplayNames, createNpcPersonaSalt, deriveLegacyNpcSalt, getNpcOwnerIds } from './npc-foundation.ts';
 import { isNpcReplayMetadata } from './npc-catchup.ts';
 import type { NpcReplayState } from '../domain/npc/replay-state.ts';
+import { IDENTITY_PROFILE_KEYS, migrateIdentityProfile } from '../domain/achievements/identity-profile.ts';
 import { PLAYER_EVENT_ACHIEVEMENT_IDS, type PlayerAchievementProofs, type PlayerEventAchievementId } from '../domain/achievements/catalog.ts';
 import { normalizeWorldCatchupSummary } from '../domain/npc/world-catchup-summary.ts';
 import { CANONICAL_STARTING_WALLET } from '../domain/world/start.ts';
@@ -239,6 +240,8 @@ type StoredPlanetRuntime = {
 };
 
 type StoredSave = {
+  [K in typeof IDENTITY_PROFILE_KEYS[number]]?: unknown;
+} & {
   playerAchievementProofs?: unknown;
   npcReplay?: unknown;
   npc?: unknown;
@@ -1533,6 +1536,7 @@ function migrateParsedSave(
   );
   const pirate = normalizePirateState(parsed.pirate);
   const playerAchievementProofs = migratePlayerAchievementProofs(parsed.playerAchievementProofs);
+  const identityProfile = migrateIdentityProfile(parsed);
   const migratedFlights = migrateFlightState(parsed.flights, mode);
   const reportIds = buildReportsFeed(
     combat.reports,
@@ -1852,6 +1856,7 @@ function migrateParsedSave(
   const migratedState: SaveState = {
     schemaVersion: SAVE_SCHEMA_VERSION,
     ...(playerAchievementProofs ? { playerAchievementProofs } : {}),
+    ...identityProfile,
     npc: migrateNpcState(parsed.npc, getNpcOwnerIds(espionage.targets, profile.playerId),
       parsed.npc === undefined ? deriveLegacyNpcSalt(parsed) : '',
       resourceClockStart),

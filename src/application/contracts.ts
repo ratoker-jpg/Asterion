@@ -37,6 +37,7 @@ import type { OverpopulationState } from '../domain/fleet/overpopulation.ts';
 import type { PirateState } from '../domain/pirates/mission.ts';
 import type { ShieldRecord } from '../domain/shield/shield.ts';
 import type { PlayerAchievementProofs } from '../domain/achievements/catalog.ts';
+import type { IdentityProfileFields } from '../domain/achievements/identity-profile.ts';
 
 /** Planet ids are stable save keys; the legacy homeworld remains `helion-01`. */
 export type PlanetId = string;
@@ -119,7 +120,7 @@ export type PlanetStateRecord = Record<PlanetId, PlanetRuntime>;
 
 export type PlanetQueueRecord = Record<PlanetId, BuildingQueueItem[]>;
 
-export type SaveState = {
+export type SaveState = IdentityProfileFields & {
   /** Actual player actions pending award replay; absent on legacy saves. */
   playerAchievementProofs?: PlayerAchievementProofs;
   /** Private, versioned NPC foundation; absent only in pre-PR1 saves/fixtures. */
