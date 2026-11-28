@@ -18,8 +18,8 @@ const SAVE_KEY = 'asterion.vertical-slice.test.v1';
 const HOME = 'helion-01';
 const BUILDING = 'metal-production-1';
 const COMMANDERS = ['corsair', 'hunter', 'executioner', 'juggernaut', 'typhoon', 'viper', 'phantom', 'scorpion', 'annihilator', 'reanimator', 'argo', 'judge', 'polias'];
-const VIEWPORTS = [[1280, 720], [2560, 1080]];
-const OUTPUT = process.env.ASTERION_QA_OUTPUT || path.join(os.tmpdir(), `asterion-achievements-${Date.now()}`);
+const VIEWPORTS = [[1280, 720], [1920, 1080]];
+const OUTPUT = process.env.ASTERION_QA_OUTPUT || path.join(ROOT, 'artifacts', 'achievements-qa');
 const SKIP_SCREENSHOTS = process.env.ASTERION_SKIP_SCREENSHOTS === '1';
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -277,12 +277,22 @@ async function capture(win, directory, name) {
   return true;
 }
 
+async function detailFooterFits(win) {
+  return win.webContents.executeJavaScript(`(() => {
+    const panel = document.querySelector('[data-qa-achievement-detail]')?.getBoundingClientRect();
+    const nodes = [...document.querySelectorAll('.achievement-detail__actions button, .achievement-detail__hint')];
+    if (!panel || nodes.length === 0) return { ok: true, count: 0 };
+    const bad = nodes.map((n) => n.getBoundingClientRect()).filter((r) => r.left < panel.left - 1 || r.right > panel.right + 1 || r.bottom > panel.bottom + 1);
+    return { ok: bad.length === 0, count: nodes.length, bad: bad.length };
+  })()`);
+}
+
 async function layout(win) {
   return win.webContents.executeJavaScript(`(() => {
     const view = document.querySelector('[data-qa-achievements-view]')?.getBoundingClientRect();
     const detail = document.querySelector('[data-qa-achievement-detail]')?.getBoundingClientRect();
     return {
-      fits: Boolean(view && detail) && view.left >= -1 && view.top >= -1 && view.right <= innerWidth + 1 && view.bottom <= innerHeight + 1 && detail.width > 0 && detail.height > 0,
+      fits: Boolean(view && detail) && view.left >= -1 && view.top >= -1 && view.right <= innerWidth + 1 && view.bottom <= innerHeight + 1 && detail.width > 0 && detail.height > 0 && detail.bottom <= innerHeight + 1,
       horizontalOverflow: document.documentElement.scrollWidth > document.documentElement.clientWidth + 2,
     };
   })()`);
@@ -294,7 +304,7 @@ async function typeHierarchy(win, rowId) {
     const summaryPoints = document.querySelector('.achievement-summary__points');
     const detailPoints = document.querySelector('.achievement-detail__points');
     const detailTitle = document.querySelector('[data-qa-achievement-detail] h2');
-    const rowStatus = row?.querySelector('.achievement-row__progress-copy b, .achievement-row__earned');
+    const rowStatus = row?.querySelector('.achievement-row__progress-copy > *, .achievement-row__earned');
     const rowTitle = row?.querySelector('.achievement-row__name > strong');
     const size = (node) => node ? Number.parseFloat(getComputedStyle(node).fontSize) || 0 : 0;
     const summarySize = size(summaryPoints);
@@ -318,6 +328,84 @@ function assertTypeHierarchy(metrics, viewport, rowId) {
   assert(metrics.summaryToStatus > 1.5, `${viewport} summary points are too close to row status size`, { rowId, ...metrics });
   assert(metrics.detailToStatus > 1.5, `${viewport} detail points are too close to row status size`, { rowId, ...metrics });
   assert(metrics.headingToRow > 1, `${viewport} detail heading does not exceed row title size`, { rowId, ...metrics });
+}
+
+
+// Worst-case frames: the game shows whatever the test-mode global holds (see ReportsView).
+const LONG_TITLE = 'Невероятно длинное название достижения, которое обязано обрезаться, а не ломать строку списка';
+const LONG_CONDITION = 'Очень длинное условие: выиграть сто тысяч боёв подряд, не потеряв ни одного корабля, на всех планетах всех раундов за все кампании';
+
+function worstProps(over = {}) {
+  const groups = [
+    ['growth', 'Развитие'], ['war', 'Флот и бои'], ['intel', 'Разведка'], ['space', 'Космос и пираты'],
+    ['ally', 'Союз'], ['sun', 'Солнце и Врата'], ['round', 'Подвиги раунда'], ['chronicle', 'Летопись'],
+  ];
+  const rarities = [['bronze', 'Бронза'], ['silver', 'Серебро'], ['gold', 'Золото'], ['legend', 'Легенда']];
+  const achievements = [];
+  for (let i = 0; i < 24; i += 1) {
+    const [gid, glabel] = groups[i % groups.length];
+    const [rkey, rlabel] = rarities[i % rarities.length];
+    const status = i % 3 === 0 ? 'earned' : i % 3 === 1 ? 'in-progress' : 'not-started';
+    achievements.push({
+      id: `qa-${i}`, title: i % 2 ? `${LONG_TITLE} ${i}` : `Короткое ${i}`, condition: i % 2 ? LONG_CONDITION : 'Короткое условие',
+      group: { id: gid, label: glabel }, typeLabel: i % 4 === 0 ? 'Подвиг раунда' : 'Веха', status,
+      progress: { current: status === 'in-progress' ? 63 + i : 0, target: 100, currentLabel: status === 'in-progress' ? String(63 + i) : '0', targetLabel: '100 000 000' },
+      points: i % 5 === 0 ? 100000 : 5 + i, rarity: { key: rkey, label: rlabel },
+      earnedRound: status === 'earned' ? 'Раунд 12' : undefined, earnedDate: status === 'earned' ? '14 октября 2026' : undefined,
+      iconSrc: null,
+    });
+  }
+  return {
+    summary: { points: 100000, balance: 100000, totalCount: 71, rank: { name: 'Легенда', thresholdStart: 2600, next: null } },
+    achievements,
+    ...over,
+  };
+}
+
+async function showQaProps(win, props) {
+  await win.webContents.executeJavaScript(`globalThis.__ASTERION_ACHIEVEMENTS_QA__ = ${JSON.stringify(props)}; true`);
+  await clickSelector(win, '[data-message-profile]');
+  await waitFor(win, `document.querySelector('.reports-view--profile')`);
+  await clickSelector(win, '[data-message-folder="achievements"]');
+  await waitFor(win, `document.querySelector('[data-qa-achievements-view]')`);
+}
+
+async function runWorstCase(width, height) {
+  const label = `worst-${width}x${height}`;
+  const directory = path.join(OUTPUT, label);
+  fs.mkdirSync(directory, { recursive: true });
+  const win = new BrowserWindow({
+    width, height, show: false, backgroundColor: '#02050a',
+    webPreferences: { offscreen: true, contextIsolation: true, nodeIntegration: false, sandbox: true, partition: `qa-achievements-${label}-${Date.now()}` },
+  });
+  const shots = [];
+  try {
+    await win.loadFile(path.join(ROOT, 'dist', 'index.html'), { search: '?mode=test' });
+    await waitFor(win, `document.querySelector('[data-qa-navigation="utility"]')`);
+    win.webContents.debugger.attach('1.3');
+    await win.webContents.debugger.sendCommand('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false, screenWidth: width, screenHeight: height });
+    await openAchievements(win);
+    const shoot = async (name) => { const footer = await detailFooterFits(win); assert(footer.ok, `${label} ${name}: detail footer buttons or captions leave the panel`, footer); const before = await layout(win); assert(before.fits && !before.horizontalOverflow, `${label} ${name}: screen does not fit`, before); if (await capture(win, directory, name)) shots.push(`${name}.png`); };
+
+    await showQaProps(win, worstProps());
+    await shoot('worst-long-names-max-rank-100000');
+    await clickSelector(win, '[data-qa-achievement-row="qa-2"]');
+    await shoot('worst-detail-long-title');
+    await showQaProps(win, worstProps({ summary: { points: 0, balance: 0, totalCount: 71, rank: { name: 'Новобранец', thresholdStart: 0, next: { name: 'Рядовой', threshold: 10 } } }, achievements: worstProps().achievements.map((a) => ({ ...a, status: 'not-started', earnedRound: undefined, earnedDate: undefined, progress: { current: 0, target: 100, currentLabel: '0', targetLabel: '100' } })) }));
+    await shoot('worst-zero-points-nothing-earned');
+    await clickFilter(win, '[data-qa-achievement-group-filter="war"]');
+    await clickFilter(win, '[data-qa-achievement-status-filter="earned"]');
+    await waitFor(win, `document.querySelector('[data-qa-achievement-empty]')`);
+    await shoot('worst-empty-filter');
+    await showQaProps(win, { summary: worstProps().summary, achievements: [], unavailableMessage: 'Файл летописи не открылся: нет доступа к папке данных.' });
+    await waitFor(win, `document.querySelector('[data-qa-achievement-store-error]')`);
+    await shoot('worst-chronicle-unavailable');
+    await win.webContents.executeJavaScript('delete globalThis.__ASTERION_ACHIEVEMENTS_QA__; true');
+    return { viewport: label, screenshots: shots };
+  } finally {
+    try { if (win.webContents.debugger.isAttached()) win.webContents.debugger.detach(); } catch {}
+    win.destroy();
+  }
 }
 
 async function runViewport(width, height) {
@@ -371,6 +459,8 @@ async function runViewport(width, height) {
     await waitFor(win, `document.querySelector('[data-qa-achievement-detail][data-qa-achievement-selected="builder"]')`);
     const detailProgress14 = await win.webContents.executeJavaScript(`document.querySelector('[data-qa-achievement-detail-progress]')?.getAttribute('aria-valuetext') || ''`);
     assert(hasProgress(detailProgress14, 14, 15), 'Builder detail progress is missing', detailProgress14);
+    const footer14 = await detailFooterFits(win);
+    assert(footer14.ok && footer14.count === 4, 'Detail footer buttons/captions do not fit the panel', footer14);
     const layout14 = await layout(win);
     assert(layout14.fits && !layout14.horizontalOverflow, 'Achievements screen does not fit the viewport', layout14);
     const hierarchy14 = await typeHierarchy(win, 'builder');
@@ -444,6 +534,7 @@ app.whenReady().then(async () => {
     fs.mkdirSync(OUTPUT, { recursive: true });
     const results = {};
     for (const [width, height] of VIEWPORTS) results[`${width}x${height}`] = await runViewport(width, height);
+    for (const [width, height] of VIEWPORTS) results[`worst-${width}x${height}`] = await runWorstCase(width, height);
     results.realConstructionCompletion = await runRealConstructionCompletion();
     fs.writeFileSync(path.join(OUTPUT, 'achievements-qa.json'), JSON.stringify(results, null, 2));
     console.log(JSON.stringify({ output: OUTPUT, results }, null, 2));

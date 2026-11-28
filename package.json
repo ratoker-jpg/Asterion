@@ -113,6 +113,7 @@
     "test:planet-editor-ui": "electron electron/visual-planet-editor.cjs",
     "test:planet-skins-ui": "electron electron/visual-planet-skins.cjs",
     "test:alliance-founding-ui": "electron electron/visual-alliance-founding.cjs",
+    "test:achievements-ui": "electron electron/achievements-qa.cjs",
     "test:save-store": "node --test electron/save-store.test.cjs electron/achievement-file.test.cjs electron/navigation-guard.test.cjs",
     "test:esc-fullscreen-ui": "electron electron/esc-fullscreen-qa.cjs"
   },

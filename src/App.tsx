@@ -158,7 +158,7 @@ import {
   writeAchievementChronicle,
 } from './application/achievement-chronicle-store.ts';
 import type { AchievementChronicle } from './domain/achievements/chronicle.ts';
-import { createAchievementChronicle } from './domain/achievements/chronicle.ts';
+import { achievementBalance, createAchievementChronicle } from './domain/achievements/chronicle.ts';
 import {
   DEVELOPMENT_ACHIEVEMENTS,
   type DevelopmentAchievementId,
@@ -4126,6 +4126,7 @@ export function App({ session = null }: { session?: ActiveSession | null } = {})
               state={state.reports}
               achievementScreenData={achievementScreenData}
               achievementEarnedRecords={achievementChronicle?.earned ?? []}
+              achievementBalance={achievementChronicle ? achievementBalance(achievementChronicle, currentPlayerAchievementPoints) : 0}
               achievementError={achievementChronicleError}
               onStateChange={(reports) => {
                 const nextState = { ...stateRef.current, reports };

@@ -1,6 +1,5 @@
-import { useState, type CSSProperties } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { REPORT_ICONS, SCORE_ICONS } from '../ui-icons.ts';
-import { RATING_BACKDROP } from '../ui-art.ts';
 import './achievements-view.css';
 
 export type AchievementStatus = 'earned' | 'in-progress' | 'not-started';
@@ -22,13 +21,24 @@ export interface AchievementViewItem {
   } | null;
   points: number;
   rarity?: { key: AchievementRarityKey; label: string } | null;
+  /** Section icon (128 px slot) or the medallion of a legendary award (256 px slot). */
   iconSrc?: string | null;
-  earnedLabel?: string | null;
+  /** «Раунд 2», shown in the row and in the detail panel. */
+  earnedRound?: string | null;
+  /** «14 октября 2026». */
+  earnedDate?: string | null;
+  /** True for an award received a moment ago: the row flies in once. */
+  justEarned?: boolean;
 }
 
 export interface AchievementsViewProps {
   summary: {
+    /** Earned in total, all rounds. */
     points: number;
+    /** Earned minus spent: what the shop will be able to take. */
+    balance: number;
+    /** Size of the whole catalogue from the concept (71), even while only part of it exists. */
+    totalCount: number;
     rank: {
       name: string;
       thresholdStart: number;
@@ -36,20 +46,22 @@ export interface AchievementsViewProps {
     };
   };
   achievements: readonly AchievementViewItem[];
+  /** Set when the chronicle file could not be read: the screen shows the «unavailable» state. */
+  unavailableMessage?: string | null;
 }
 
 const numberFormat = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 0 });
 
 const statusNames: Record<AchievementStatus, string> = {
   earned: 'Получено',
-  'in-progress': 'В процессе',
+  'in-progress': 'Близко к цели',
   'not-started': 'Не начато',
 };
 
 const filterNames: Record<AchievementStatusFilter, string> = {
   all: 'Все',
   earned: 'Получены',
-  'in-progress': 'В процессе',
+  'in-progress': 'Близко к цели',
   'not-started': 'Не начаты',
 };
 
@@ -75,15 +87,75 @@ function visibleItems(
   groupFilter: string,
   statusFilter: AchievementStatusFilter,
 ): AchievementViewItem[] {
-  return achievements.filter((achievement) =>
+  const list = achievements.filter((achievement) =>
     (groupFilter === 'all' || achievement.group.id === groupFilter)
     && (statusFilter === 'all' || achievement.status === statusFilter));
+  // «Близко к цели»: the nearest goal first.
+  if (statusFilter === 'in-progress') list.sort((a, b) => (progressPercent(b) ?? 0) - (progressPercent(a) ?? 0));
+  return list;
 }
 
-export function AchievementsView({ summary, achievements }: AchievementsViewProps) {
+function earnedRowText(item: AchievementViewItem): string {
+  const where = item.earnedRound?.toLowerCase() ?? item.earnedDate;
+  return where ? `${statusNames.earned} · ${where}` : statusNames.earned;
+}
+
+/** Counts the points up when they grow while the screen is open; the first paint and reduced motion are instant. */
+function useCountUp(value: number): number {
+  const [shown, setShown] = useState(value);
+  const previous = useRef(value);
+  useEffect(() => {
+    const from = previous.current;
+    previous.current = value;
+    const reduced = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    if (reduced || value <= from) { setShown(value); return undefined; }
+    let frame = 0;
+    const started = performance.now();
+    const step = (now: number) => {
+      const t = Math.min(1, (now - started) / 700);
+      setShown(Math.round(from + (value - from) * (1 - (1 - t) ** 3)));
+      if (t < 1) frame = requestAnimationFrame(step);
+    };
+    frame = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(frame);
+  }, [value]);
+  return shown;
+}
+
+function Medal({ item, className }: { item: AchievementViewItem; className: string }) {
+  return (
+    <span className={`${className} achievement-medal--${item.rarity?.key ?? 'plain'} ${item.status === 'earned' ? '' : 'is-locked'}`} aria-hidden="true">
+      <img src={item.iconSrc || REPORT_ICONS.achievements} alt="" draggable={false} />
+    </span>
+  );
+}
+
+export function AchievementsView({ summary, achievements, unavailableMessage }: AchievementsViewProps) {
   const [groupFilter, setGroupFilter] = useState('all');
   const [statusFilter, setStatusFilter] = useState<AchievementStatusFilter>('all');
   const [selectedId, setSelectedId] = useState<string | null>(() => achievements[0]?.id ?? null);
+  const shownPoints = useCountUp(summary.points);
+
+  if (unavailableMessage) {
+    return (
+      <div className="achievement-screen achievement-screen--unavailable" data-qa-achievements-view>
+        <section className="achievement-workspace" aria-label="Список достижений">
+          <div className="achievement-empty" data-qa-achievement-store-error role="alert">
+            <img src={REPORT_ICONS.achievements} alt="" aria-hidden="true" draggable={false} />
+            <strong>Летопись недоступна</strong>
+            <span>{unavailableMessage}</span>
+          </div>
+        </section>
+        <aside className="achievement-detail" aria-label="Подробности достижения" data-qa-achievement-detail data-qa-achievement-selected="">
+          <div className="achievement-detail__empty">
+            <img src={REPORT_ICONS.achievements} alt="" aria-hidden="true" draggable={false} />
+            <strong>Подробности недоступны</strong>
+            <span>Они появятся, когда летопись снова откроется.</span>
+          </div>
+        </aside>
+      </div>
+    );
+  }
 
   const groups = Array.from(new Map(achievements.map(({ group }) => [group.id, group])).values());
   const filtered = visibleItems(achievements, groupFilter, statusFilter);
@@ -95,6 +167,10 @@ export function AchievementsView({ summary, achievements }: AchievementsViewProp
   const rankDescription = summary.rank.next
     ? `${formatNumber(summary.points)} очков · ещё ${formatNumber(rankRemaining ?? 0)} до ранга «${summary.rank.next.name}»`
     : `Максимальный ранг «${summary.rank.name}»`;
+  const nextGoals = achievements
+    .filter((achievement) => achievement.status === 'in-progress')
+    .sort((a, b) => (progressPercent(b) ?? 0) - (progressPercent(a) ?? 0))
+    .slice(0, 2);
 
   const chooseGroup = (nextGroup: string) => {
     setGroupFilter(nextGroup);
@@ -112,6 +188,12 @@ export function AchievementsView({ summary, achievements }: AchievementsViewProp
     setSelectedId(achievements[0]?.id ?? null);
   };
 
+  const showGoal = (id: string) => {
+    setGroupFilter('all');
+    setStatusFilter('all');
+    setSelectedId(id);
+  };
+
   return (
     <div className="achievement-screen" data-qa-achievements-view>
       <section className="achievement-workspace" aria-label="Список достижений">
@@ -119,8 +201,8 @@ export function AchievementsView({ summary, achievements }: AchievementsViewProp
           className="achievement-summary"
           data-qa-achievement-summary
           data-achievement-points={summary.points}
+          data-achievement-balance={summary.balance}
           data-achievement-rank={summary.rank.name}
-          style={{ backgroundImage: `linear-gradient(90deg, rgba(10,16,22,.98) 0, rgba(10,16,22,.92) 58%, rgba(10,16,22,.78)), url("${RATING_BACKDROP}")` } as CSSProperties}
         >
           <div className="achievement-summary__profile">
             <span className="achievement-summary__medal">
@@ -128,34 +210,62 @@ export function AchievementsView({ summary, achievements }: AchievementsViewProp
             </span>
             <div className="achievement-summary__copy">
               <h1 className="achievement-summary__eyebrow">Летопись командира</h1>
-              <strong className="achievement-summary__points">{formatNumber(summary.points)}</strong>
+              <strong className="achievement-summary__points">{formatNumber(shownPoints)}</strong>
               <span className="achievement-summary__meta">
-                {formatNumber(earnedCount)} из {formatNumber(achievements.length)} · ранг <b>{summary.rank.name}</b>
+                {formatNumber(earnedCount)} из {formatNumber(Math.max(summary.totalCount, achievements.length))} · ранг <b>{summary.rank.name}</b>
               </span>
             </div>
           </div>
 
-          <div className="achievement-rank">
-            <div className="achievement-rank__heading">
-              <span>
-                {summary.rank.next
-                  ? <>Ранг <b>{summary.rank.name}</b> · до «{summary.rank.next.name}»</>
-                  : <>Максимальный ранг <b>{summary.rank.name}</b></>}
-              </span>
-              <strong>{rankRemaining === null ? 'максимум' : `ещё ${formatNumber(rankRemaining)}`}</strong>
+          <div className="achievement-summary__main">
+            <div className="achievement-rank">
+              <div className="achievement-rank__heading">
+                <span>
+                  {summary.rank.next
+                    ? <>Ранг за все заработанные очки: до «{summary.rank.next.name}»</>
+                    : <>Максимальный ранг <b>{summary.rank.name}</b></>}
+                </span>
+                <strong>{rankRemaining === null ? 'максимум' : `ещё ${formatNumber(rankRemaining)}`}</strong>
+              </div>
+              <div
+                className="achievement-rank__track"
+                role="progressbar"
+                aria-label={summary.rank.next ? 'Прогресс до следующего ранга' : `Достигнут максимальный ранг: ${summary.rank.name}`}
+                aria-valuemin={0}
+                aria-valuemax={100}
+                aria-valuenow={Math.round(rankPct)}
+                aria-valuetext={rankDescription}
+                data-qa-achievement-rank-progress
+              >
+                <span style={{ transform: `scaleX(${rankPct / 100})` }} />
+              </div>
             </div>
-            <div
-              className="achievement-rank__track"
-              role="progressbar"
-              aria-label={summary.rank.next ? 'Прогресс до следующего ранга' : `Достигнут максимальный ранг: ${summary.rank.name}`}
-              aria-valuemin={0}
-              aria-valuemax={100}
-              aria-valuenow={Math.round(rankPct)}
-              aria-valuetext={rankDescription}
-              data-qa-achievement-rank-progress
-            >
-              <span style={{ width: `${rankPct}%` }} />
+            <div className="achievement-goals" data-qa-achievement-goals>
+              {nextGoals.length === 0 ? (
+                <p className="achievement-goals__none">Ближайших целей нет: начните любое достижение.</p>
+              ) : nextGoals.map((goal) => (
+                <button type="button" className="achievement-goal" key={goal.id} data-qa-achievement-goal={goal.id} onClick={() => showGoal(goal.id)}>
+                  <Medal item={goal} className="achievement-medal achievement-medal--small" />
+                  <span className="achievement-goal__copy">
+                    <strong>{goal.title} · +{formatNumber(goal.points)}</strong>
+                    <span>{goal.progress ? `${goal.progress.currentLabel} из ${goal.progress.targetLabel}` : statusNames[goal.status]}</span>
+                  </span>
+                </button>
+              ))}
             </div>
+          </div>
+
+          <div className="achievement-summary__actions">
+            <button type="button" className="achievement-action achievement-action--primary" data-qa-achievement-show-all onClick={resetFilters}>
+              Все достижения
+            </button>
+            <button type="button" className="achievement-action" disabled aria-describedby="achievement-shop-hint" data-qa-achievement-shop>
+              Облик · магазин
+            </button>
+            <span className="achievement-summary__hint" id="achievement-shop-hint">скоро</span>
+            <span className="achievement-summary__balance" data-qa-achievement-balance>
+              на счету <b>{formatNumber(summary.balance)}</b> · всего <b>{formatNumber(summary.points)}</b>
+            </span>
           </div>
         </header>
 
@@ -204,10 +314,17 @@ export function AchievementsView({ summary, achievements }: AchievementsViewProp
         </div>
 
         <div className="achievement-list" data-qa-achievement-list>
+          {earnedCount === 0 && achievements.length > 0 && !hasActiveFilters ? (
+            <div className="achievement-notice" data-qa-achievement-none-earned role="status">
+              <strong>Наград пока нет</strong>
+              <span>Стройте, исследуйте и воюйте: каждая награда приносит очки в летопись.</span>
+            </div>
+          ) : null}
           {filtered.length === 0 ? (
             <div className="achievement-empty" data-qa-achievement-empty role="status">
               <img src={REPORT_ICONS.achievements} alt="" aria-hidden="true" draggable={false} />
               <strong>{hasActiveFilters ? 'По этим фильтрам ничего нет' : 'Список достижений пуст'}</strong>
+              <span>{hasActiveFilters ? 'Попробуйте другой раздел или покажите все достижения.' : 'Награды появятся здесь, когда начнёте играть.'}</span>
               {hasActiveFilters ? (
                 <button type="button" className="achievement-reset" data-qa-achievement-filter-reset onClick={resetFilters}>
                   Сбросить фильтры
@@ -235,29 +352,24 @@ export function AchievementsView({ summary, achievements }: AchievementsViewProp
                         const progressText = achievement.progress
                           ? `${achievement.progress.currentLabel} из ${achievement.progress.targetLabel}`
                           : null;
-                        const earnedText = achievement.earnedLabel
-                          ? `${statusNames.earned} · ${achievement.earnedLabel}`
-                          : statusNames.earned;
                         return (
                           <li key={achievement.id}>
                             <button
                               type="button"
-                              className={`achievement-row ${selectedRow ? 'is-selected' : ''} ${achievement.status === 'earned' ? 'is-earned' : 'is-unearned'}`}
+                              className={`achievement-row ${selectedRow ? 'is-selected' : ''} ${achievement.status === 'earned' ? 'is-earned' : 'is-unearned'} ${achievement.justEarned ? 'is-new' : ''}`}
                               aria-pressed={selectedRow}
                               data-qa-achievement-row={achievement.id}
                               data-achievement-status={achievement.status}
                               onClick={() => setSelectedId(achievement.id)}
                             >
-                              <span className={`achievement-medal achievement-medal--${achievement.rarity?.key ?? 'plain'}`} aria-hidden="true">
-                                <img src={achievement.iconSrc || REPORT_ICONS.achievements} alt="" draggable={false} />
-                              </span>
+                              <Medal item={achievement} className="achievement-medal" />
                               <span className="achievement-row__name">
                                 <strong>{achievement.title}</strong>
                                 <span>{achievement.condition}</span>
                               </span>
                               <span className={`achievement-row__progress achievement-row__progress--${achievement.status}`}>
                                 {achievement.status === 'earned' ? (
-                                  <span className="achievement-row__earned">{earnedText}</span>
+                                  <span className="achievement-row__earned">{earnedRowText(achievement)}</span>
                                 ) : (
                                   <>
                                     {pct !== null ? (
@@ -271,12 +383,11 @@ export function AchievementsView({ summary, achievements }: AchievementsViewProp
                                         aria-valuetext={progressText ?? statusNames[achievement.status]}
                                         data-qa-achievement-progress={achievement.id}
                                       >
-                                        <span style={{ width: `${pct}%` }} />
+                                        <span style={{ transform: `scaleX(${pct / 100})` }} />
                                       </span>
                                     ) : null}
                                     <span className="achievement-row__progress-copy">
-                                      <b>{statusNames[achievement.status]}</b>
-                                      {progressText ? <span>{progressText}</span> : null}
+                                      {progressText ? <span>{progressText}</span> : <b>{statusNames[achievement.status]}</b>}
                                     </span>
                                   </>
                                 )}
@@ -301,10 +412,8 @@ export function AchievementsView({ summary, achievements }: AchievementsViewProp
         {selected ? (
           <>
             <div className="achievement-detail__content">
-              <span className={`achievement-detail__medal achievement-detail__medal--${selected.rarity?.key ?? 'plain'}`} aria-hidden="true">
-                <img src={selected.iconSrc || REPORT_ICONS.achievements} alt="" draggable={false} />
-              </span>
-              <span className="achievement-detail__kind">
+              <Medal item={selected} className="achievement-detail__medal" />
+              <span className={`achievement-detail__kind achievement-detail__kind--${selected.rarity?.key ?? 'plain'}`}>
                 {[selected.rarity?.label, selected.typeLabel].filter(Boolean).join(' · ') || selected.group.label}
               </span>
               <h2>{selected.title}</h2>
@@ -313,43 +422,58 @@ export function AchievementsView({ summary, achievements }: AchievementsViewProp
                 +{formatNumber(selected.points)} <span>очков в летопись</span>
               </div>
 
-              <div className={`achievement-detail__status achievement-detail__status--${selected.status}`}>
-                <strong>{statusNames[selected.status]}</strong>
-                {selected.status === 'earned' && selected.earnedLabel ? <span>{selected.earnedLabel}</span> : null}
-                {selected.status !== 'earned' && selected.progress ? (
-                  <>
-                    {progressPercent(selected) !== null ? (
-                      <span
-                        className="achievement-detail__track"
-                        role="progressbar"
-                        aria-label={`Прогресс: ${selected.title}`}
-                        aria-valuemin={0}
-                        aria-valuemax={100}
-                        aria-valuenow={Math.round(progressPercent(selected) ?? 0)}
-                        aria-valuetext={`${selected.progress.currentLabel} из ${selected.progress.targetLabel}`}
-                        data-qa-achievement-detail-progress
-                      >
-                        <span style={{ width: `${progressPercent(selected)}%` }} />
-                      </span>
-                    ) : null}
-                    <span>{selected.progress.currentLabel} из {selected.progress.targetLabel}</span>
-                  </>
-                ) : null}
-              </div>
-
               <dl className="achievement-detail__facts">
+                {selected.status === 'earned' ? (
+                  <div data-qa-achievement-earned-fact>
+                    <dt>Получено</dt>
+                    <dd>{[selected.earnedRound, selected.earnedDate].filter(Boolean).join(' · ') || 'Получено'}</dd>
+                  </div>
+                ) : (
+                  <div className={`achievement-detail__progress achievement-detail__progress--${selected.status}`}>
+                    <dt>{statusNames[selected.status]}</dt>
+                    <dd>
+                      {selected.progress ? (
+                        <>
+                          {progressPercent(selected) !== null ? (
+                            <span
+                              className="achievement-detail__track"
+                              role="progressbar"
+                              aria-label={`Прогресс: ${selected.title}`}
+                              aria-valuemin={0}
+                              aria-valuemax={100}
+                              aria-valuenow={Math.round(progressPercent(selected) ?? 0)}
+                              aria-valuetext={`${selected.progress.currentLabel} из ${selected.progress.targetLabel}`}
+                              data-qa-achievement-detail-progress
+                            >
+                              <span style={{ transform: `scaleX(${(progressPercent(selected) ?? 0) / 100})` }} />
+                            </span>
+                          ) : null}
+                          <span>{selected.progress.currentLabel} из {selected.progress.targetLabel}</span>
+                        </>
+                      ) : null}
+                    </dd>
+                  </div>
+                )}
                 <div>
                   <dt>Раздел</dt>
                   <dd>{selected.group.label}</dd>
                 </div>
-                {selected.typeLabel ? (
-                  <div>
-                    <dt>Тип</dt>
-                    <dd>{selected.typeLabel}</dd>
-                  </div>
-                ) : null}
               </dl>
             </div>
+            <footer className="achievement-detail__actions">
+              <div className="achievement-detail__action">
+                <button type="button" className="achievement-action" disabled aria-describedby="achievement-profile-hint" data-qa-achievement-show-profile>
+                  Показать в профиле
+                </button>
+                <span className="achievement-detail__hint" id="achievement-profile-hint">профиль — скоро</span>
+              </div>
+              <div className="achievement-detail__action">
+                <button type="button" className="achievement-action achievement-action--primary" disabled aria-describedby="achievement-title-hint" data-qa-achievement-make-title>
+                  Сделать титулом
+                </button>
+                <span className="achievement-detail__hint" id="achievement-title-hint">титулы — скоро</span>
+              </div>
+            </footer>
           </>
         ) : (
           <div className="achievement-detail__empty">
