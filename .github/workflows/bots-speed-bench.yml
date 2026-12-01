@@ -9,6 +9,11 @@ name: Bots speed bench
 # Runner: windows-latest (4 vCPU, 16 GB), the closest GitHub offers to a Windows gaming PC. A server CPU core is
 # usually slower than a desktop core, so treat the numbers as a floor.
 on:
+  # workflow_dispatch only shows up once the file is on the default branch. Until then (this branch, before any
+  # merge) a push that changes .github/bots-speed-bench-params.json runs it with the parameters in that file.
+  push:
+    branches: [claude/bots-speed-bench]
+    paths: ['.github/bots-speed-bench-params.json']
   workflow_dispatch:
     inputs:
       npcs:
@@ -39,18 +44,28 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       matrix: ${{ steps.m.outputs.matrix }}
+      days: ${{ steps.m.outputs.days }}
+      max_minutes: ${{ steps.m.outputs.max_minutes }}
     steps:
+      - uses: actions/checkout@v4
       - id: m
         env:
+          EVENT: ${{ github.event_name }}
           NPCS: ${{ inputs.npcs }}
+          DAYS: ${{ inputs.days }}
+          MAX_MINUTES: ${{ inputs.max_minutes }}
           PROFILE_DAY: ${{ inputs.profile_day }}
         run: |
           node -e '
-            const ns = process.env.NPCS.split(",").map((s) => Number(s.trim())).filter(Boolean);
+            const fs = require("fs");
+            const p = process.env.EVENT === "push" ? JSON.parse(fs.readFileSync(".github/bots-speed-bench-params.json", "utf8")) : { npcs: process.env.NPCS, days: process.env.DAYS, max_minutes: process.env.MAX_MINUTES, profile_day: process.env.PROFILE_DAY };
+            const ns = String(p.npcs).split(",").map((s) => Number(s.trim())).filter(Boolean);
             const include = ns.map((n) => ({ n, profile: 0 }));
-            const day = Number(process.env.PROFILE_DAY);
+            const day = Number(p.profile_day);
             if (day > 0 && ns.length) include.push({ n: Math.max(...ns), profile: day });
             console.log("matrix=" + JSON.stringify({ include }));
+            console.log("days=" + p.days);
+            console.log("max_minutes=" + p.max_minutes);
           ' >> "$GITHUB_OUTPUT"
 
   bench:
@@ -76,7 +91,7 @@ jobs:
           mkdir -p out
           extra=""
           if [ "${{ matrix.profile }}" != "0" ]; then extra="--profile=${{ matrix.profile }}"; fi
-          node $BENCH_NODE tools/bots-speed-bench.mjs --npc=${{ matrix.n }} --days=${{ inputs.days }} --max-minutes=${{ inputs.max_minutes }} --out=out/bots-speed-${{ matrix.n }}-p${{ matrix.profile }}.json $extra
+          node $BENCH_NODE tools/bots-speed-bench.mjs --npc=${{ matrix.n }} --days=${{ needs.plan.outputs.days }} --max-minutes=${{ needs.plan.outputs.max_minutes }} --out=out/bots-speed-${{ matrix.n }}-p${{ matrix.profile }}.json $extra
       - name: Summary
         if: always()
         shell: bash
