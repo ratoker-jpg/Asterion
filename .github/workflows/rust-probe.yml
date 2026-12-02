@@ -1,0 +1,95 @@
+name: Rust probe
+
+# MEASUREMENT ONLY: flights + campaign-history subsystem ported to Rust (native/rust-probe) and compared with the TS
+# code on the same world. Nothing here ships. See docs/reports/RUST_PROBE_FLIGHTS_*.md.
+# A push that changes .github/rust-probe-params.json runs it with the parameters in that file.
+on:
+  push:
+    branches: [claude/rust-probe]
+    paths: ['.github/rust-probe-params.json']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.m.outputs.matrix }}
+      reuse: ${{ steps.m.outputs.reuse }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: m
+        run: |
+          node -e '
+            const p = JSON.parse(require("fs").readFileSync(".github/rust-probe-params.json", "utf8"));
+            console.log("matrix=" + JSON.stringify({ include: p.runs }));
+            console.log("reuse=" + (p.reuse_run_id || ""));
+          ' >> "$GITHUB_OUTPUT"
+
+  probe:
+    name: N=${{ matrix.npc }} day ${{ matrix.day }}
+    needs: plan
+    runs-on: windows-latest
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+      - name: Build the Rust addon
+        shell: bash
+        working-directory: native/rust-probe
+        run: |
+          rustc --version
+          cargo build --release
+          cp target/release/asterion_probe.dll asterion_probe.node
+          ls -la asterion_probe.node
+      - name: Record the TS stream
+        if: needs.plan.outputs.reuse == ''
+        shell: bash
+        run: |
+          mkdir -p out
+          extra=""
+          if [ "${{ matrix.full_lists }}" = "true" ]; then extra="--full-lists"; fi
+          node --max-old-space-size=12288 --expose-gc --experimental-strip-types --experimental-loader ./tools/rust-probe/loader.mjs tools/rust-probe/record.mjs --npc=${{ matrix.npc }} --day=${{ matrix.day }} --hours=${{ matrix.hours }} --out=out $extra
+      - name: Reuse a recorded stream
+        if: needs.plan.outputs.reuse != ''
+        uses: actions/download-artifact@v4
+        with:
+          name: rust-probe-${{ matrix.npc }}
+          path: out
+          run-id: ${{ needs.plan.outputs.reuse }}
+          github-token: ${{ github.token }}
+      - name: Replay through Rust (differential test + benchmark)
+        shell: bash
+        run: |
+          set +e
+          node tools/rust-probe/replay.mjs --addon=native/rust-probe/asterion_probe.node --log=out/frames-${{ matrix.npc }}.jsonl --summary=out/record-${{ matrix.npc }}.json --out=out/replay-${{ matrix.npc }}.json
+          echo "replay exit code $?" | tee out/replay-exit-${{ matrix.npc }}.txt
+          exit 0
+      - name: Summary
+        if: always()
+        shell: bash
+        run: |
+          node tools/rust-probe/table.mjs out ${{ matrix.npc }} >> "$GITHUB_STEP_SUMMARY" || true
+          cat out/replay-exit-${{ matrix.npc }}.txt >> "$GITHUB_STEP_SUMMARY" || true
+          node -e '
+            const r = JSON.parse(require("fs").readFileSync("out/replay-${{ matrix.npc }}.json","utf8"));
+            for (const c of r.checks) console.log("\n" + c.mode + " mismatches: " + JSON.stringify(c.perCollection) + "\n```\n" + JSON.stringify(c.firstMismatches.slice(0,4), null, 1) + "\n```");
+          ' >> "$GITHUB_STEP_SUMMARY" || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rust-probe-${{ matrix.npc }}
+          path: out
+          retention-days: 30

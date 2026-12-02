@@ -1,0 +1,1 @@
+{ "runs": [ { "npc": 20, "day": 0.5, "hours": 2, "full_lists": true } ], "reuse_run_id": "", "bench": true }
