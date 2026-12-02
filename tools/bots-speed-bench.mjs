@@ -59,17 +59,19 @@ const pick = (values, p) => { const s = [...values].sort((a, b) => a - b); retur
 
 /** Catch-up to `targetAt` like App/server: frozen target, reconcileRuntime chunks until the replay is done. Returns false when the deadline hit. */
 function advanceTo(targetAt) {
-  world = freezeNpcCatchupTarget(world, targetAt);
   let lastLog = Date.now();
-  while (isNpcCatchupPending(world)) {
-    if (Date.now() > deadline) return false;
-    const before = world.npcReplay.processedThroughAt;
-    world = reconcileRuntime(world, { planetId: world.currentPlanetId, now: targetAt, mode: 'production', testTimeScale: 1, replayMaxGroups: 1024 }).state;
-    clock = world.npcReplay.processedThroughAt;
-    if (isNpcCatchupPending(world) && world.npcReplay.processedThroughAt <= before) throw new Error(`No replay progress at ${before}`);
-    if (Date.now() - lastLog > 60_000) { lastLog = Date.now(); log(`at real +${((clock - START_AT) / 3_600_000).toFixed(2)} h`); }
+  // The cursor (npcReplay.processedThroughAt) is the truth about how far the world has really been simulated.
+  while (world.npcReplay.processedThroughAt < targetAt) {
+    world = freezeNpcCatchupTarget(world, targetAt);
+    while (isNpcCatchupPending(world)) {
+      if (Date.now() > deadline) { clock = world.npcReplay.processedThroughAt; return false; }
+      const before = world.npcReplay.processedThroughAt;
+      world = reconcileRuntime(world, { planetId: world.currentPlanetId, now: targetAt, mode: 'production', testTimeScale: 1, replayMaxGroups: 1024 }).state;
+      if (isNpcCatchupPending(world) && world.npcReplay.processedThroughAt <= before) throw new Error(`No replay progress at ${before}`);
+      if (Date.now() - lastLog > 60_000) { lastLog = Date.now(); log(`at real +${((world.npcReplay.processedThroughAt - START_AT) / 3_600_000).toFixed(2)} h`); }
+    }
   }
-  clock = targetAt;
+  clock = world.npcReplay.processedThroughAt;
   return true;
 }
 
@@ -114,7 +116,7 @@ let prevDay = 0;
 for (const day of gameDays) {
   const realMs = day * DAY_MS / SPEED; // real play time that equals `day` game days
   const targetAt = START_AT + Math.round(realMs);
-  const segmentStart = clock;
+  const segmentStart = world.npcReplay.processedThroughAt;
   const profiling = profileDay === day ? startProfile() : null;
   const t0 = performance.now();
   const finished = advanceTo(targetAt);
@@ -126,14 +128,18 @@ for (const day of gameDays) {
     segmentWallSeconds: +(wallMs / 1000).toFixed(1), segmentRealPlayMinutes: +(doneRealMs / 60_000).toFixed(1),
     rateGameX: +(rateReal * SPEED).toFixed(1), rateRealX: +rateReal.toFixed(2), profiled: Boolean(profiling) };
   if (finished) {
-    // live ticks: one real second of world per reconcileRuntime call, like the worker.
+    // live ticks: one real second of world per reconcileRuntime call, like the worker. They run on a CLONE so the
+    // main run's replay cursor is never disturbed (a tick leaves a pending catch-up target behind).
     const ticks = [];
+    let probe = structuredClone(world);
+    let probeClock = clock;
     for (let i = 0; i < liveTicks; i += 1) {
       const a = performance.now();
-      world = reconcileRuntime(world, { planetId: world.currentPlanetId, now: clock + 1000, mode: 'production', testTimeScale: 1 }).state;
+      probe = reconcileRuntime(probe, { planetId: probe.currentPlanetId, now: probeClock + 1000, mode: 'production', testTimeScale: 1 }).state;
       ticks.push(performance.now() - a);
-      clock += 1000;
+      probeClock += 1000;
     }
+    probe = null;
     Object.assign(row, { liveTickMsMedian: +pick(ticks, 0.5).toFixed(1), liveTickMsP95: +pick(ticks, 0.95).toFixed(1), liveTickMsMax: +Math.max(...ticks).toFixed(1) });
     globalThis.gc?.();
     const mem = process.memoryUsage();
