@@ -1,0 +1,114 @@
+name: Bots speed bench
+
+# MEASUREMENT ONLY (no game rules change, nothing shipped): how fast does the world simulation run with N
+# always-online bots at game speed x10, as the world ages? See tools/bots-speed-bench.mjs and
+# docs/reports/BOTS_SPEED_BENCH_*.md. On demand only; gates nothing; no secrets, no network calls.
+#
+#   gh workflow run bots-speed-bench.yml -R ratoker-jpg/Asterion --ref <branch> -f npcs=100,200,500
+#
+# Runner: windows-latest (4 vCPU, 16 GB), the closest GitHub offers to a Windows gaming PC. A server CPU core is
+# usually slower than a desktop core, so treat the numbers as a floor.
+on:
+  # workflow_dispatch only shows up once the file is on the default branch. Until then (this branch, before any
+  # merge) a push that changes .github/bots-speed-bench-params.json runs it with the parameters in that file.
+  push:
+    branches: [claude/bots-speed-bench]
+    paths: ['.github/bots-speed-bench-params.json']
+  workflow_dispatch:
+    inputs:
+      npcs:
+        description: Bot counts, comma separated (smoke test = 20)
+        required: true
+        default: '100,200,500'
+      days:
+        description: Game-day milestones (game day = 24 h of game time = 2.4 h of real play at x10)
+        required: true
+        default: '0.5,1,2,3,5,10,20,30'
+      max_minutes:
+        description: Stop a run after this many minutes of wall time
+        required: true
+        default: '270'
+      profile_day:
+        description: Also run the largest N again with a CPU profile of the segment ending at this game day (0 = no)
+        required: true
+        default: '2'
+
+permissions:
+  contents: read
+
+env:
+  BENCH_NODE: --max-old-space-size=12288 --expose-gc --experimental-strip-types --experimental-loader ./tools/bots-speed-bench-loader.mjs
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.m.outputs.matrix }}
+      days: ${{ steps.m.outputs.days }}
+      max_minutes: ${{ steps.m.outputs.max_minutes }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: m
+        env:
+          EVENT: ${{ github.event_name }}
+          NPCS: ${{ inputs.npcs }}
+          DAYS: ${{ inputs.days }}
+          MAX_MINUTES: ${{ inputs.max_minutes }}
+          PROFILE_DAY: ${{ inputs.profile_day }}
+        run: |
+          node -e '
+            const fs = require("fs");
+            const p = process.env.EVENT === "push" ? JSON.parse(fs.readFileSync(".github/bots-speed-bench-params.json", "utf8")) : { npcs: process.env.NPCS, days: process.env.DAYS, max_minutes: process.env.MAX_MINUTES, profile_day: process.env.PROFILE_DAY };
+            const ns = String(p.npcs).split(",").map((s) => Number(s.trim())).filter(Boolean);
+            const include = ns.map((n) => ({ n, profile: 0 }));
+            const day = Number(p.profile_day);
+            if (day > 0 && ns.length) include.push({ n: Math.max(...ns), profile: day });
+            console.log("matrix=" + JSON.stringify({ include }));
+            console.log("days=" + p.days);
+            console.log("max_minutes=" + p.max_minutes);
+          ' >> "$GITHUB_OUTPUT"
+
+  bench:
+    name: N=${{ matrix.n }}${{ matrix.profile != 0 && format(' profile@day{0}', matrix.profile) || '' }}
+    needs: plan
+    runs-on: windows-latest
+    timeout-minutes: 340
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+      - name: Measure
+        shell: bash
+        run: |
+          mkdir -p out
+          extra=""
+          if [ "${{ matrix.profile }}" != "0" ]; then extra="--profile=${{ matrix.profile }}"; fi
+          node $BENCH_NODE tools/bots-speed-bench.mjs --npc=${{ matrix.n }} --days=${{ needs.plan.outputs.days }} --max-minutes=${{ needs.plan.outputs.max_minutes }} --out=out/bots-speed-${{ matrix.n }}-p${{ matrix.profile }}.json $extra
+      - name: Summary
+        if: always()
+        shell: bash
+        run: |
+          for f in out/*.json; do
+            [ -f "$f" ] || continue
+            echo "### $f" >> "$GITHUB_STEP_SUMMARY"
+            node -e '
+              const r = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"));
+              console.log("| game day | real h | x (game s per wall s) | live tick ms med/p95 | heap MB | rss MB | save MB |\n|---|---|---|---|---|---|---|");
+              for (const m of r.milestones) console.log(`| ${m.gameDay} | ${m.realPlayHours} | ${m.rateGameX}${m.finished ? "" : " (cut)"} | ${m.liveTickMsMedian ?? "-"}/${m.liveTickMsP95 ?? "-"} | ${m.heapMb ?? "-"} | ${m.rssMb ?? "-"} | ${m.saveMb ?? "-"} |`);
+              console.log("\nstopped: " + (r.stopped ?? "all milestones"));
+            ' "$f" >> "$GITHUB_STEP_SUMMARY"
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: bots-speed-${{ matrix.n }}-p${{ matrix.profile }}
+          path: out
+          retention-days: 30
