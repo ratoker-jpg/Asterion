@@ -96,7 +96,8 @@ export class Tracker {
     lists.forEach((l, i) => { if (this.notes[i].changed(l.arr)) notesChanged = true; });
     if (notesChanged) d.n = lists.map((l) => l.arr.map(l.time));
     const rolls = state.pirate?.raidRolls;
-    if (rolls !== this.rollsPrev) {
+    // pirate-raids.ts appends to the ledger object in place (write scope), so the identity alone is not enough
+    if (rolls !== this.rollsPrev || (rolls && Object.keys(rolls).length !== this.rollMap.size)) {
       this.rollsPrev = rolls;
       const up = []; const rm = []; const next = new Map();
       for (const [k, v] of Object.entries(rolls ?? {})) { next.set(k, v); if (this.rollMap.get(k) !== v) up.push({ k, c: v.checkAt, f: v.flightId }); }
